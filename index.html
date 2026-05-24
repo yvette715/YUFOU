@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>浴佛節心靈互動遊戲</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@400;600&family=Noto+Sans+TC:wght@300;400;500&display=swap');
+        body { font-family: 'Noto Sans TC', sans-serif; background-color: #FDFBF7; color: #5D554D; }
+        h1, h2, h3 { font-family: 'Noto Serif TC', serif; }
+        .game-card { transition: all 0.5s ease; }
+        .fade-in { animation: fadeIn 0.6s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        textarea:focus { outline: 2px solid #8A9A7B; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center p-4 md:p-10">
+
+    <main id="game-container" class="w-full max-w-xl mx-auto">
+        <!-- 內容由 JS 動態載入 -->
+    </main>
+
+    <!-- 管理者查看區域 (隱藏) -->
+    <div id="admin-view" class="hidden w-full max-w-4xl mt-10 p-6 bg-white border border-gray-200 rounded-xl shadow-sm">
+        <h3 class="text-xl mb-4">學生反思紀錄 (管理者後台)</h3>
+        <div class="flex gap-2 mb-4">
+            <button onclick="exportDataToCSV()" class="px-4 py-2 bg-[#8A9A7B] text-white text-sm rounded-lg hover:bg-[#7A8A6B]">下載所有紀錄 (CSV)</button>
+            <button onclick="document.getElementById('admin-view').classList.add('hidden')" class="px-4 py-2 bg-gray-200 text-gray-600 text-sm rounded-lg">關閉後台</button>
+        </div>
+        <div id="answers-list" class="space-y-2 text-sm text-gray-600 overflow-x-auto"></div>
+    </div>
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Firebase 初始化 (環境變數由系統提供)
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const appId = __app_id;
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+
+        let user = null;
+        signInAnonymously(auth).then(u => user = u.user);
+
+        // 遊戲資料
+        const gameData = [
+            { id: 0, type: "intro", title: "浴佛小學堂", text: "外沐佛身，內淨自心。這是一場洗滌心靈的旅程，請帶著覺知，開始你的修行。" },
+            { id: 1, type: "quiz", q: "浴佛節是為了紀念佛陀誕生，請問是農曆的幾月幾號？", options: ["四月初六", "四月初八", "五月初一"] },
+            { id: 2, type: "quiz", q: "悉達多太子是在哪一個花園中誕生的？", options: ["侏羅紀公園", "藍毗尼園", "桃花源"] },
+            { id: 3, type: "quiz", q: "太子出生時向四方各走了幾步？", options: ["3 步", "7 步", "10 步"] },
+            { id: 4, type: "quiz", q: "浴佛的核心精神除了「外沐佛身」，還有一句是什麼？", options: ["內淨自心", "考試歐趴", "天天開心"] },
+            { id: 5, type: "quiz", q: "浴佛可以洗去我們內心的「三毒」污垢，請問是哪三毒？", options: ["毒蛇、毒蜘蛛、毒蠍子", "焦慮、失眠、掉頭髮", "貪、瞋、癡"] },
+            { id: 6, type: "reflect", q: "Q1: 你最想洗掉生活中的一個煩惱或壓力？為什麼？", field: "stress" },
+            { id: 7, type: "reflect", q: "Q2: 貪、瞋、癡，哪一個最常卡在你的生活中？它對你產生了什麼影響？", field: "threePoison" },
+            { id: 8, type: "reflect", q: "Q3: 最近一次感覺到平靜和自在是什麼時候？當時發生了什麼？", field: "peace" },
+            { id: 9, type: "blessing", q: "Q4: 最後，你想對下一位同學留下什麼祝福？", field: "blessing" },
+            { id: 10, type: "end", title: "修行圓滿", text: "願這場浴佛之旅，讓你的心如水般清澈，如蓮般綻放。" }
+        ];
+
+        let currentStep = 0;
+        const answers = {};
+        const container = document.getElementById('game-container');
+
+        window.render = async function() {
+            const stage = gameData[currentStep];
+            container.innerHTML = "";
+            
+            const card = document.createElement('div');
+            card.className = "game-card bg-[#F5F2ED] border border-[#E8E2D9] p-8 rounded-3xl shadow-lg fade-in";
+
+            if (stage.type === "intro") {
+                card.innerHTML = `<h1 class="text-4xl text-center mb-6">${stage.title}</h1><p class="text-lg text-center leading-relaxed text-[#7D7468]">${stage.text}</p><button onclick="next()" class="mt-8 w-full py-4 bg-[#8A9A7B] text-white rounded-xl hover:bg-[#7A8A6B] transition">開始旅程</button>`;
+            } else if (stage.type === "quiz") {
+                card.innerHTML = `<div class="text-sm text-[#A39A8F] mb-4 text-center">修行關卡 ${currentStep} / 5</div><h2 class="text-2xl mb-8 leading-relaxed">${stage.q}</h2><div class="grid gap-4">` + 
+                    stage.options.map((opt) => `<button onclick="next()" class="text-left p-4 rounded-xl border border-[#DCCAB5] hover:bg-[#DCCAB5] hover:text-white transition">${opt}</button>`).join('') + `</div>`;
+            } else if (stage.type === "reflect") {
+                card.innerHTML = `<h2 class="text-xl mb-6 font-semibold">${stage.q}</h2><textarea id="input-${stage.field}" class="w-full h-32 p-4 rounded-xl border border-[#DCCAB5] bg-transparent" placeholder="寫下你的體悟..."></textarea><button onclick="saveAndNext('${stage.field}')" class="mt-4 w-full py-3 bg-[#5D554D] text-white rounded-xl hover:bg-[#4A443E] transition">送出並前往下一關</button>`;
+            } else if (stage.type === "blessing") {
+                // 獲取隨機祝福
+                let randomBlessing = "願你擁有平靜的一天。";
+                try {
+                    const snap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'blessings'));
+                    const docs = snap.docs.map(d => d.data().text);
+                    if(docs.length > 0) randomBlessing = docs[Math.floor(Math.random() * docs.length)];
+                } catch(e) {}
+
+                card.innerHTML = `<h2 class="text-xl mb-6 font-semibold">${stage.q}</h2>
+                    <div class="p-4 bg-[#E8E2D9] rounded-xl mb-6 text-sm text-[#7D7468] italic italic">來自前人的祝福：${randomBlessing}</div>
+                    <textarea id="input-${stage.field}" class="w-full h-32 p-4 rounded-xl border border-[#DCCAB5] bg-transparent" placeholder="寫下你的祝福..."></textarea>
+                    <button onclick="submitAll('${stage.field}')" class="mt-4 w-full py-3 bg-[#5D554D] text-white rounded-xl hover:bg-[#4A443E] transition">送出祝福並完成</button>`;
+            } else {
+                card.innerHTML = `<h2 class="text-3xl text-center mb-6">${stage.title}</h2><p class="text-lg text-center text-[#7D7468]">${stage.text}</p><button onclick="location.reload()" class="mt-8 w-full py-4 bg-[#8A9A7B] text-white rounded-xl hover:bg-[#7A8A6B] transition">重新體驗</button><button onclick="showAdmin()" class="mt-4 w-full text-xs text-gray-300">查看紀錄</button>`;
+            }
+            container.appendChild(card);
+        }
+
+        window.saveAndNext = function(field) {
+            answers[field] = document.getElementById(`input-${field}`).value;
+            next();
+        }
+
+        window.submitAll = async function(field) {
+            answers[field] = document.getElementById(`input-${field}`).value;
+            // 存入資料庫，增加錯誤提示
+            try {
+                await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'reflections'), answers);
+                await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'blessings'), { text: answers.blessing });
+            } catch(e) { 
+                console.error("Firebase 錯誤:", e);
+                alert("祝福已收到！(提示：若看到權限錯誤，請檢查 Firestore 安全性規則)"); 
+            }
+            next();
+        }
+
+        window.next = function() {
+            if (currentStep < gameData.length - 1) {
+                currentStep++;
+                render();
+            }
+        }
+
+        window.showAdmin = async function() {
+            try {
+                const snap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'reflections'));
+                const docs = snap.docs.map(d => d.data());
+                
+                // 顯示資料列表
+                const list = document.getElementById('answers-list');
+                list.innerHTML = `<table class="w-full border-collapse"><thead><tr class="border-b"><th class="p-2">壓力源</th><th class="p-2">三毒心得</th><th class="p-2">平靜時刻</th><th class="p-2">祝福</th></tr></thead>` + 
+                    docs.map(d => `<tr><td class="p-2 border-b">${d.stress || '-'}</td><td class="p-2 border-b">${d.threePoison || '-'}</td><td class="p-2 border-b">${d.peace || '-'}</td><td class="p-2 border-b">${d.blessing || '-'}</td></tr>`).join('') + `</table>`;
+                
+                document.getElementById('admin-view').classList.remove('hidden');
+                
+                // 儲存資料供下載用
+                window.currentData = docs;
+            } catch(e) {
+                alert("無法讀取資料，請確認 Firestore 權限設定。");
+            }
+        }
+
+        window.exportDataToCSV = function() {
+            if (!window.currentData || window.currentData.length === 0) {
+                alert("沒有資料可以下載");
+                return;
+            }
+            
+            let csvContent = "data:text/csv;charset=utf-8,\uFEFF"; // 加入BOM以支援Excel中文
+            csvContent += "壓力或煩惱,三毒心得,平靜時刻,祝福\n";
+            
+            window.currentData.forEach(item => {
+                const row = [
+                    `"${(item.stress || '').replace(/"/g, '""')}"`,
+                    `"${(item.threePoison || '').replace(/"/g, '""')}"`,
+                    `"${(item.peace || '').replace(/"/g, '""')}"`,
+                    `"${(item.blessing || '').replace(/"/g, '""')}"`
+                ].join(",");
+                csvContent += row + "\n";
+            });
+            
+            const encodedUri = encodeURI(csvContent);
+            const link = document.createElement("a");
+            link.setAttribute("href", encodedUri);
+            link.setAttribute("download", "浴佛節反思紀錄.csv");
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
+        render();
+    </script>
+</body>
+</html>
